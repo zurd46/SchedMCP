@@ -35,6 +35,11 @@ export const config = {
     permissionMode: (process.env.CLAUDE_PERMISSION_MODE || "bypassPermissions") as "default" | "acceptEdits" | "bypassPermissions",
   },
 
+  oauth: {
+    // Public base URL for OAuth redirects (e.g. https://schedmcp-production.up.railway.app)
+    baseUrl: process.env.OAUTH_BASE_URL || "",
+  },
+
   telegram: {
     botToken: process.env.TELEGRAM_BOT_TOKEN || "",
     chatId: process.env.TELEGRAM_CHAT_ID || "",

@@ -22,7 +22,7 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
   steps.push(`[START] Executing task "${task.task_name}" (${task.task_id})`);
   steps.push(`[CONFIG] Repo: ${task.github_url}`);
   steps.push(`[CONFIG] Prompt: ${task.task_prompt.slice(0, 300)}${task.task_prompt.length > 300 ? "..." : ""}`);
-  steps.push(`[CONFIG] Claude Mode: ${config.claude.mode}, Model: ${config.claude.model || "default"}`);
+  steps.push(`[CONFIG] Claude CLI: ${config.claude.bin}, Model: ${config.claude.model || "default"}`);
   steps.push(`[CONFIG] Telegram: ${task.notify_telegram ? "enabled" : "disabled"}`);
 
   logger.info("Executing task", { task_id: task.task_id, github_url: task.github_url });
@@ -34,7 +34,7 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
     steps.push(`[STEP 1/4] Repository ready at ${projectDir}`);
 
     // Step 2: Run Claude Code
-    steps.push(`[STEP 2/4] Running Claude Code (mode: ${config.claude.mode})...`);
+    steps.push(`[STEP 2/4] Running Claude Code via CLI...`);
     const result = await runClaudeCode(projectDir, task.task_prompt);
 
     const status = result.exitCode === 0 ? "success" as const : "failed" as const;

@@ -23,9 +23,7 @@ function enrichPrompt(taskPrompt: string, githubUrl: string): string {
   if (config.telegram.botToken && config.telegram.chatId) {
     parts.push(`- TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set as environment variables. To send a Telegram message: curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" -H "Content-Type: application/json" -d '{"chat_id":"$TELEGRAM_CHAT_ID","text":"your message","parse_mode":"Markdown"}'`);
   }
-  if (config.claude.apiKey) {
-    parts.push("- ANTHROPIC_API_KEY is set as environment variable.");
-  }
+
 
   // Extract GitHub username from URL if present
   const ghMatch = githubUrl.match(/github\.com[/:]([^/]+)/);
@@ -68,7 +66,7 @@ export function createMcpServer(): McpServer {
 The task executes in this pipeline:
 1. Clone/pull the GitHub repo (private repos supported via GITHUB_TOKEN)
 2. Run Claude Code with the task prompt inside the repo directory
-3. Claude Code has access to: GITHUB_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, ANTHROPIC_API_KEY
+3. Claude Code has access to: GITHUB_TOKEN, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID
 4. Log the result to the database
 5. Optionally send a Telegram notification
 
@@ -126,8 +124,7 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
         `- GITHUB_TOKEN: ${config.git.token ? "set" : "NOT SET"}`,
         `- TELEGRAM_BOT_TOKEN: ${config.telegram.botToken ? "set" : "NOT SET"}`,
         `- TELEGRAM_CHAT_ID: ${config.telegram.chatId ? "set" : "NOT SET"}`,
-        `- ANTHROPIC_API_KEY: ${config.claude.apiKey ? "set" : "NOT SET"}`,
-        `- Claude Mode: ${config.claude.mode}`,
+        `- Claude CLI: ${config.claude.bin}`,
         `- Claude Model: ${config.claude.model || "default"}`,
         ``,
         `Original user prompt: ${task_prompt}`,
@@ -363,7 +360,7 @@ Returns detailed step-by-step execution log with output, errors, and duration.`,
               activeTasks: activeTasks.length,
               scheduledCronJobs: scheduledIds.length,
               timezone: config.timezone,
-              claudeMode: config.claude.mode,
+              claudeCli: config.claude.bin,
               claudeModel: config.claude.model || "default",
               hasGithubToken: !!config.git.token,
               hasTelegramBot: !!config.telegram.botToken,

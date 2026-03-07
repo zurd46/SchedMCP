@@ -50,6 +50,7 @@ export async function runClaudeCode(
       maxBuffer: 1024 * 1024 * 50,
       env: {
         ...process.env,
+        ...(config.claude.apiKey ? { ANTHROPIC_API_KEY: config.claude.apiKey } : {}),
         ...(config.git.token ? { GITHUB_TOKEN: config.git.token } : {}),
         ...(config.telegram.botToken ? { TELEGRAM_BOT_TOKEN: config.telegram.botToken } : {}),
         ...(config.telegram.chatId ? { TELEGRAM_CHAT_ID: config.telegram.chatId } : {}),

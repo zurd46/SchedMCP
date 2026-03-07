@@ -26,6 +26,7 @@ export const config = {
 
   claude: {
     bin: process.env.CLAUDE_BIN || "claude",
+    apiKey: process.env.ANTHROPIC_API_KEY || "",
     model: process.env.CLAUDE_MODEL || "",
     maxTurns: parseInt(process.env.CLAUDE_MAX_TURNS || "0", 10) || 0,
     timeoutMs: parseInt(process.env.CLAUDE_TIMEOUT_MS || "600000", 10), // 10 min default

@@ -1,3 +1,5 @@
+import { exec } from "child_process";
+import { promisify } from "util";
 import { config } from "./config.js";
 import { db } from "./db/pool.js";
 import { createMcpServer } from "./server/mcp-server.js";
@@ -9,6 +11,8 @@ import { generateToken } from "./utils/jwt.js";
 import { logger } from "./utils/logger.js";
 import fs from "fs";
 import path from "path";
+
+const execAsync = promisify(exec);
 
 // Parse CLI args for transport override
 const args = process.argv.slice(2);
@@ -92,6 +96,21 @@ async function main() {
   }
 
   logger.info("Database ready");
+
+  // Verify Claude CLI is available
+  try {
+    const { stdout } = await execAsync(`${config.claude.bin} --version`);
+    const version = stdout.trim();
+    logger.info("Claude CLI found", { version, bin: config.claude.bin });
+  } catch {
+    logger.error("Claude CLI not found! Install with: npm install -g @anthropic-ai/claude-code", { bin: config.claude.bin });
+    process.exit(1);
+  }
+
+  // Verify ANTHROPIC_API_KEY is set for CLI authentication
+  if (!config.claude.apiKey) {
+    logger.warn("ANTHROPIC_API_KEY is not set. Claude CLI needs authentication via API key or 'claude login'.");
+  }
 
   // Create MCP server
   const server = createMcpServer();

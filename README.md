@@ -8,7 +8,7 @@
 
 ## Overview
 
-Sched_MCP is a [Model Context Protocol](https://modelcontextprotocol.io/) server that schedules and executes [Claude Code](https://docs.anthropic.com/en/docs/claude-code) tasks against GitHub repositories on a timer. It clones repos (including private ones), runs Claude Code headlessly via the Agent SDK, and sends results via Telegram.
+Sched_MCP is a [Model Context Protocol](https://modelcontextprotocol.io/) server that schedules and executes [Claude Code](https://docs.anthropic.com/en/docs/claude-code) tasks against GitHub repositories on a timer. It clones repos (including private ones), runs Claude Code headlessly via the CLI (`claude --print`), and sends results via Telegram.
 
 ```
 Input:  "Every day at 09:00, check all issues on zurd46/EVAAgent,
@@ -40,8 +40,8 @@ Runs autonomously on Railway -- no open project, no chat, no manual intervention
 | Scheduler Engine       |
 |   (Croner + BullMQ)    |
 | Orchestrator           |
-| Claude Code Executor   |
-|   (SDK + CLI mode)     |
+| Claude Code CLI        |
+|   (claude --print)     |
 | Git Repo Manager       |
 | Telegram Notifications |
 | Task Storage (SQLite)  |
@@ -59,7 +59,7 @@ Runs autonomously on Railway -- no open project, no chat, no manual intervention
 
 - **Scheduled Claude Code execution** -- cron or one-time tasks against any GitHub repo
 - **Private repo support** -- token-based authentication via `GITHUB_TOKEN`
-- **Dual execution mode** -- SDK (remote/server) or CLI (`claude --print` for local)
+- **Claude Code CLI** -- uses `claude --print` with `--permission-mode` and `--max-turns`
 - **Natural language scheduling** -- English and German ("daily 09:00", "jeden montag 14:00")
 - **Timezone-aware** -- all cron jobs run in `Europe/Zurich` (configurable via `TZ`)
 - **Telegram notifications** -- success/failure alerts per task
@@ -69,6 +69,25 @@ Runs autonomously on Railway -- no open project, no chat, no manual intervention
 - **OAuth 2.0 with PKCE** -- for Claude.ai web integration (dynamic client registration, consent page)
 - **Persistent storage** -- SQLite with automatic schema migrations
 - **Railway-ready** -- Docker deployment with volume persistence
+- **Startup health check** -- verifies Claude CLI is installed and authenticated
+
+## Prerequisites
+
+Install Claude Code CLI globally:
+
+```bash
+npm install -g @anthropic-ai/claude-code
+```
+
+Authenticate (choose one):
+
+```bash
+# Option 1: API key (recommended for servers)
+export ANTHROPIC_API_KEY=sk-ant-your-key
+
+# Option 2: Interactive login (for local usage)
+claude login
+```
 
 ## Quick Start
 
@@ -260,7 +279,7 @@ cron: 0 0 1 * *             -> Monthly at midnight
 When a task triggers (cron fires or `execute_now` is called):
 
 1. **Git Clone/Pull** -- clone the repo (or pull latest if already cloned), with token auth for private repos
-2. **Claude Code** -- run the task prompt against the repo via Agent SDK (or CLI fallback)
+2. **Claude Code CLI** -- run the task prompt via `claude --print` with configured permission mode
 3. **Log Result** -- store execution log (status, output, duration, errors) in SQLite
 4. **Update Task** -- update `last_run`, `run_count`, `next_run`, `last_result`
 5. **Telegram** -- send notification if `notify_telegram` is enabled (on both success and failure)
@@ -278,9 +297,8 @@ When a task triggers (cron fires or `execute_now` is called):
 | `REDIS_URL` | - | Redis URL for BullMQ (optional, cron-only without it) |
 | `GIT_REPOS_DIR` | `./data/repos` | Directory for cloned repositories |
 | `GITHUB_TOKEN` | - | GitHub Personal Access Token (for private repos, needs `repo` scope) |
-| `CLAUDE_MODE` | `sdk` | Execution mode: `sdk` (Agent SDK) or `cli` (shell) |
-| `CLAUDE_BIN` | `claude` | Path to Claude CLI binary (cli mode only) |
-| `ANTHROPIC_API_KEY` | - | Anthropic API key for Claude Code |
+| `CLAUDE_BIN` | `claude` | Path to Claude Code CLI binary |
+| `ANTHROPIC_API_KEY` | - | Anthropic API key for Claude CLI authentication |
 | `CLAUDE_MODEL` | - | Claude model to use (e.g. `claude-sonnet-4-6`) |
 | `CLAUDE_MAX_TURNS` | `0` | Max conversation turns (0 = unlimited) |
 | `CLAUDE_TIMEOUT_MS` | `600000` | Execution timeout in ms (default: 10 min) |
@@ -295,12 +313,12 @@ When a task triggers (cron fires or `execute_now` is called):
 
 ```
 src/
-  index.ts                  # Entry point, DB migrations, startup
+  index.ts                  # Entry point, DB migrations, CLI health check, startup
   config.ts                 # Central configuration from ENV
   auth/
     oauth.ts                # OAuth 2.0 + PKCE (client registration, auth codes, token exchange)
   claude/
-    executor.ts             # Claude Code execution (SDK + CLI modes)
+    executor.ts             # Claude Code CLI execution (claude --print)
   db/
     pool.ts                 # SQLite connection (WAL mode)
     task-store.ts           # Task & execution log CRUD
@@ -328,11 +346,12 @@ src/
 
 ### Dockerfile
 
-The project includes a production-ready Dockerfile:
+The project includes a production-ready Dockerfile with Claude Code CLI pre-installed:
 
 ```dockerfile
 FROM node:22-slim
 RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+RUN npm install -g @anthropic-ai/claude-code
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -340,7 +359,7 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npx tsc
 RUN npm prune --omit=dev
-ENV NODE_ENV=production TRANSPORT=http HOST=0.0.0.0 CLAUDE_MODE=sdk
+ENV NODE_ENV=production TRANSPORT=http HOST=0.0.0.0
 EXPOSE 3100
 CMD ["node", "dist/index.js"]
 ```
@@ -350,7 +369,7 @@ CMD ["node", "dist/index.js"]
 1. Connect your GitHub repo to Railway
 2. Set all environment variables (see Configuration above)
 3. Attach a volume mounted at `/app/data` for persistent SQLite storage
-4. Deploy -- the server auto-migrates the database on startup
+4. Deploy -- the server auto-migrates the database and verifies Claude CLI on startup
 
 ### Required Railway ENV Variables
 
@@ -363,7 +382,6 @@ GIT_REPOS_DIR=/app/data/repos
 GITHUB_TOKEN=<ghp_your_token>
 ANTHROPIC_API_KEY=<sk-ant-your-key>
 CLAUDE_MODEL=claude-sonnet-4-6
-CLAUDE_MODE=sdk
 CLAUDE_PERMISSION_MODE=bypassPermissions
 OAUTH_BASE_URL=https://schedmcp-production.up.railway.app
 TELEGRAM_BOT_TOKEN=<your-bot-token>
@@ -384,7 +402,7 @@ npm run test:watch  # Watch mode
 |-----------|-----------|
 | Runtime | Node.js 22 + TypeScript |
 | MCP SDK | @modelcontextprotocol/sdk |
-| Claude Code | @anthropic-ai/claude-agent-sdk |
+| Claude Code | Claude Code CLI (`claude --print`) |
 | Scheduler | Croner (+ BullMQ with Redis) |
 | Database | SQLite (better-sqlite3, WAL mode) |
 | HTTP | Express 5 |

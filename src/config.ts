@@ -16,13 +16,20 @@ export const config = {
   },
 
   redis: {
-    url: process.env.REDIS_URL || "redis://localhost:6379",
+    url: process.env.REDIS_URL && process.env.REDIS_URL !== "none" ? process.env.REDIS_URL : "",
   },
 
-  cli: {
-    whitelist: (process.env.CLI_COMMAND_WHITELIST || "gh,vercel,railway,git,npm,docker,python,node,bun").split(","),
-    timeoutMs: parseInt(process.env.CLI_TIMEOUT_MS || "30000", 10),
-    sandboxEnabled: process.env.CLI_SANDBOX_ENABLED === "true",
+  git: {
+    reposDir: process.env.GIT_REPOS_DIR || "./data/repos",
+    token: process.env.GITHUB_TOKEN || "",
+  },
+
+  claude: {
+    bin: process.env.CLAUDE_BIN || "claude",
+    apiKey: process.env.ANTHROPIC_API_KEY || "",
+    model: process.env.CLAUDE_MODEL || "",
+    maxTurns: parseInt(process.env.CLAUDE_MAX_TURNS || "0", 10) || 0,
+    timeoutMs: parseInt(process.env.CLAUDE_TIMEOUT_MS || "600000", 10), // 10 min default
   },
 
   logLevel: process.env.LOG_LEVEL || "info",

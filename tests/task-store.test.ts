@@ -2,7 +2,6 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import Database, { type Database as DatabaseType } from "better-sqlite3";
 import { randomUUID } from "crypto";
 
-// Create an in-memory database for testing
 let db: DatabaseType;
 
 interface TaskRow {
@@ -10,9 +9,8 @@ interface TaskRow {
   task_name: string;
   schedule_type: string;
   cron_expression: string | null;
-  tool_type: string;
-  command: string;
-  payload: string;
+  github_url: string;
+  task_prompt: string;
   created_at: string;
   updated_at: string;
   last_run: string | null;
@@ -31,11 +29,10 @@ beforeAll(() => {
     CREATE TABLE IF NOT EXISTS tasks (
       task_id         TEXT PRIMARY KEY,
       task_name       TEXT NOT NULL,
-      schedule_type   TEXT NOT NULL CHECK (schedule_type IN ('cron', 'once', 'natural')),
+      schedule_type   TEXT NOT NULL CHECK (schedule_type IN ('cron', 'once')),
       cron_expression TEXT,
-      tool_type       TEXT NOT NULL,
-      command         TEXT NOT NULL,
-      payload         TEXT DEFAULT '{}',
+      github_url      TEXT NOT NULL,
+      task_prompt     TEXT NOT NULL,
       created_at      TEXT DEFAULT (datetime('now')),
       updated_at      TEXT DEFAULT (datetime('now')),
       last_run        TEXT,
@@ -73,15 +70,17 @@ describe("Task Store (SQLite)", () => {
     it("should create a task and return it", () => {
       const id = randomUUID();
       db.prepare(`
-        INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, tool_type, command, payload)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(id, "Test Task", "cron", "0 9 * * 1", "cli", "echo hello", "{}");
+        INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, github_url, task_prompt)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(id, "Test Task", "cron", "0 9 * * 1", "https://github.com/owner/repo", "Fix the tests");
 
       const task = db.prepare("SELECT * FROM tasks WHERE task_id = ?").get(id) as TaskRow;
       expect(task).toBeDefined();
       expect(task.task_name).toBe("Test Task");
       expect(task.schedule_type).toBe("cron");
       expect(task.cron_expression).toBe("0 9 * * 1");
+      expect(task.github_url).toBe("https://github.com/owner/repo");
+      expect(task.task_prompt).toBe("Fix the tests");
       expect(task.status).toBe("active");
       expect(task.run_count).toBe(0);
     });
@@ -90,18 +89,18 @@ describe("Task Store (SQLite)", () => {
       const id = randomUUID();
       expect(() => {
         db.prepare(`
-          INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command)
+          INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt)
           VALUES (?, ?, ?, ?, ?)
-        `).run(id, "Bad Task", "invalid", "cli", "echo");
+        `).run(id, "Bad Task", "invalid", "https://github.com/o/r", "test");
       }).toThrow();
     });
 
     it("should reject invalid status", () => {
       const id = randomUUID();
       db.prepare(`
-        INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command)
+        INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt)
         VALUES (?, ?, ?, ?, ?)
-      `).run(id, "Test", "cron", "cli", "echo");
+      `).run(id, "Test", "cron", "https://github.com/o/r", "test");
 
       expect(() => {
         db.prepare("UPDATE tasks SET status = ? WHERE task_id = ?").run("invalid_status", id);
@@ -113,9 +112,9 @@ describe("Task Store (SQLite)", () => {
     it("should list all tasks", () => {
       for (let i = 0; i < 3; i++) {
         db.prepare(`
-          INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command)
+          INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt)
           VALUES (?, ?, ?, ?, ?)
-        `).run(randomUUID(), `Task ${i}`, "cron", "cli", "echo");
+        `).run(randomUUID(), `Task ${i}`, "cron", "https://github.com/o/r", "test");
       }
 
       const tasks = db.prepare("SELECT * FROM tasks").all();
@@ -123,8 +122,8 @@ describe("Task Store (SQLite)", () => {
     });
 
     it("should filter by status", () => {
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Active", "cron", "cli", "echo", "active");
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Paused", "cron", "cli", "echo", "paused");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Active", "cron", "https://github.com/o/r", "test", "active");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Paused", "cron", "https://github.com/o/r", "test", "paused");
 
       const active = db.prepare("SELECT * FROM tasks WHERE status = ?").all("active");
       expect(active).toHaveLength(1);
@@ -137,7 +136,7 @@ describe("Task Store (SQLite)", () => {
   describe("update task", () => {
     it("should update task status", () => {
       const id = randomUUID();
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "cli", "echo");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "https://github.com/o/r", "test");
 
       db.prepare("UPDATE tasks SET status = ? WHERE task_id = ?").run("paused", id);
       const task = db.prepare("SELECT * FROM tasks WHERE task_id = ?").get(id) as TaskRow;
@@ -146,7 +145,7 @@ describe("Task Store (SQLite)", () => {
 
     it("should update run_count and last_run", () => {
       const id = randomUUID();
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "cli", "echo");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "https://github.com/o/r", "test");
 
       const now = new Date().toISOString();
       db.prepare("UPDATE tasks SET run_count = run_count + 1, last_run = ? WHERE task_id = ?").run(now, id);
@@ -160,7 +159,7 @@ describe("Task Store (SQLite)", () => {
   describe("delete task", () => {
     it("should delete a task", () => {
       const id = randomUUID();
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "cli", "echo");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt) VALUES (?, ?, ?, ?, ?)`).run(id, "Test", "cron", "https://github.com/o/r", "test");
 
       const result = db.prepare("DELETE FROM tasks WHERE task_id = ?").run(id);
       expect(result.changes).toBe(1);
@@ -173,8 +172,8 @@ describe("Task Store (SQLite)", () => {
       const taskId = randomUUID();
       const logId = randomUUID();
 
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command) VALUES (?, ?, ?, ?, ?)`).run(taskId, "Test", "cron", "cli", "echo");
-      db.prepare(`INSERT INTO execution_logs (log_id, task_id, status, command) VALUES (?, ?, ?, ?)`).run(logId, taskId, "success", "echo");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt) VALUES (?, ?, ?, ?, ?)`).run(taskId, "Test", "cron", "https://github.com/o/r", "test");
+      db.prepare(`INSERT INTO execution_logs (log_id, task_id, status, command) VALUES (?, ?, ?, ?)`).run(logId, taskId, "success", "claude --print");
 
       db.prepare("DELETE FROM tasks WHERE task_id = ?").run(taskId);
 
@@ -186,13 +185,13 @@ describe("Task Store (SQLite)", () => {
   describe("execution logs", () => {
     it("should insert and retrieve execution logs", () => {
       const taskId = randomUUID();
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command) VALUES (?, ?, ?, ?, ?)`).run(taskId, "Test", "cron", "cli", "echo");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt) VALUES (?, ?, ?, ?, ?)`).run(taskId, "Test", "cron", "https://github.com/o/r", "test");
 
       for (let i = 0; i < 3; i++) {
         db.prepare(`
           INSERT INTO execution_logs (log_id, task_id, status, command, output, duration_ms)
           VALUES (?, ?, ?, ?, ?, ?)
-        `).run(randomUUID(), taskId, "success", "echo hello", "hello", 100 + i);
+        `).run(randomUUID(), taskId, "success", "claude --print", "output", 100 + i);
       }
 
       const logs = db.prepare("SELECT * FROM execution_logs WHERE task_id = ? ORDER BY started_at DESC").all(taskId);
@@ -202,9 +201,9 @@ describe("Task Store (SQLite)", () => {
 
   describe("active cron tasks query", () => {
     it("should only return active cron tasks with expressions", () => {
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, tool_type, command, status) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Active Cron", "cron", "0 9 * * *", "cli", "echo", "active");
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, tool_type, command, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Once Task", "once", "cli", "echo", "active");
-      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, tool_type, command, status) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Paused Cron", "cron", "0 10 * * *", "cli", "echo", "paused");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, github_url, task_prompt, status) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Active Cron", "cron", "0 9 * * *", "https://github.com/o/r", "test", "active");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, github_url, task_prompt, status) VALUES (?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Once Task", "once", "https://github.com/o/r", "test", "active");
+      db.prepare(`INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, github_url, task_prompt, status) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), "Paused Cron", "cron", "0 10 * * *", "https://github.com/o/r", "test", "paused");
 
       const activeCron = db.prepare("SELECT * FROM tasks WHERE status = 'active' AND schedule_type = 'cron' AND cron_expression IS NOT NULL").all();
       expect(activeCron).toHaveLength(1);

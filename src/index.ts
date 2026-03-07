@@ -33,17 +33,21 @@ async function main() {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
+  // Ensure repos directory exists
+  if (!fs.existsSync(config.git.reposDir)) {
+    fs.mkdirSync(config.git.reposDir, { recursive: true });
+  }
+
   // Run migrations
   logger.info("Running database migrations...");
   db.exec(`
     CREATE TABLE IF NOT EXISTS tasks (
       task_id         TEXT PRIMARY KEY,
       task_name       TEXT NOT NULL,
-      schedule_type   TEXT NOT NULL CHECK (schedule_type IN ('cron', 'once', 'natural')),
+      schedule_type   TEXT NOT NULL CHECK (schedule_type IN ('cron', 'once')),
       cron_expression TEXT,
-      tool_type       TEXT NOT NULL,
-      command         TEXT NOT NULL,
-      payload         TEXT DEFAULT '{}',
+      github_url      TEXT NOT NULL,
+      task_prompt     TEXT NOT NULL,
       created_at      TEXT DEFAULT (datetime('now')),
       updated_at      TEXT DEFAULT (datetime('now')),
       last_run        TEXT,

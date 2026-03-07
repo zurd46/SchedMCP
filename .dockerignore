@@ -1,0 +1,12 @@
+node_modules
+dist
+data
+.env
+*.db
+*.db-wal
+*.db-shm
+tests
+.git
+.gitignore
+README.md
+vitest.config.ts

@@ -1,7 +1,7 @@
 {
   "name": "sched_mcp",
   "version": "1.0.0",
-  "description": "MCP Scheduler Server - Time-Triggered Automation, CLI Execution and DevOps Integrations",
+  "description": "MCP Scheduler Server - Time-Triggered Claude Code Executor for GitHub Repositories",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "scripts": {
@@ -11,16 +11,14 @@
     "start:stdio": "node dist/index.js --transport stdio",
     "start:http": "node dist/index.js --transport http",
     "start:sse": "node dist/index.js --transport sse",
-    "migrate": "tsx src/db/migrate.ts",
-    "seed": "tsx src/db/seed.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "keywords": [
     "mcp",
     "scheduler",
-    "automation",
-    "devops"
+    "claude-code",
+    "automation"
   ],
   "author": "Daniel Zurmühle",
   "license": "ISC",

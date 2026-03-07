@@ -1,8 +1,11 @@
 import express from "express";
+import path from "path";
+import { fileURLToPath } from "url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { config } from "../config.js";
 import { verifyToken, extractBearerToken } from "../utils/jwt.js";
+import { createMcpServer } from "../server/mcp-server.js";
 import {
   getOAuthMetadata,
   registerClient,
@@ -11,10 +14,15 @@ import {
 } from "../auth/oauth.js";
 import { logger } from "../utils/logger.js";
 
-export async function startHttpTransport(server: McpServer) {
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export async function startHttpTransport(_server: McpServer) {
   const app = express();
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
+
+  // Serve static files (icon etc.)
+  app.use("/public", express.static(path.join(__dirname, "../../public")));
 
   // ── OAuth Discovery ─────────────────────────────────────────────
 
@@ -62,7 +70,6 @@ export async function startHttpTransport(server: McpServer) {
       return;
     }
 
-    // Render a simple consent page
     res.type("html").send(`<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -175,29 +182,65 @@ export async function startHttpTransport(server: McpServer) {
     }
   });
 
-  // ── Streamable HTTP transport ───────────────────────────────────
+  // ── Streamable HTTP transport (multi-session) ────────────────────
 
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => crypto.randomUUID() });
+  const sessions = new Map<string, StreamableHTTPServerTransport>();
 
   app.post("/mcp", async (req, res) => {
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+
+    if (sessionId && sessions.has(sessionId)) {
+      const transport = sessions.get(sessionId)!;
+      await transport.handleRequest(req, res, req.body);
+      return;
+    }
+
+    // New session: create a fresh McpServer + Transport pair
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => crypto.randomUUID(),
+    });
+
+    transport.onclose = () => {
+      const sid = (transport as any).sessionId;
+      if (sid) sessions.delete(sid);
+      logger.info("MCP session closed", { sessionId: sid });
+    };
+
+    const mcpServer = createMcpServer();
+    await mcpServer.connect(transport);
+
     await transport.handleRequest(req, res, req.body);
+
+    const sid = (transport as any).sessionId;
+    if (sid) {
+      sessions.set(sid, transport);
+      logger.info("MCP session created", { sessionId: sid });
+    }
   });
 
   app.get("/mcp", async (req, res) => {
-    await transport.handleRequest(req, res);
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    if (!sessionId || !sessions.has(sessionId)) {
+      res.status(400).json({ error: "Invalid or missing session ID" });
+      return;
+    }
+    await sessions.get(sessionId)!.handleRequest(req, res);
   });
 
   app.delete("/mcp", async (req, res) => {
-    await transport.handleRequest(req, res);
+    const sessionId = req.headers["mcp-session-id"] as string | undefined;
+    if (!sessionId || !sessions.has(sessionId)) {
+      res.status(400).json({ error: "Invalid or missing session ID" });
+      return;
+    }
+    await sessions.get(sessionId)!.handleRequest(req, res);
   });
 
   // ── Health endpoint ─────────────────────────────────────────────
 
   app.get("/health", (_req, res) => {
-    res.json({ status: "ok", transport: "streamable-http", timestamp: new Date().toISOString() });
+    res.json({ status: "ok", transport: "streamable-http", activeSessions: sessions.size, timestamp: new Date().toISOString() });
   });
-
-  await server.connect(transport);
 
   app.listen(config.port, config.host, () => {
     logger.info(`MCP Server running on Streamable HTTP at http://${config.host}:${config.port}/mcp`);

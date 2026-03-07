@@ -66,6 +66,7 @@ Runs autonomously on Railway -- no open project, no chat, no manual intervention
 - **MCP-native** -- 8 Tools, 5 Resources, 2 Prompts, structured logging
 - **Three transports** -- stdio, Streamable HTTP (`/mcp`), SSE
 - **JWT authentication** -- secured HTTP/SSE endpoints
+- **OAuth 2.0 with PKCE** -- for Claude.ai web integration (dynamic client registration, consent page)
 - **Persistent storage** -- SQLite with automatic schema migrations
 - **Railway-ready** -- Docker deployment with volume persistence
 
@@ -151,6 +152,36 @@ claude mcp add schedulre \
 ```
 
 Build first: `npm run build`
+
+### Claude.ai (Web) -- OAuth Integration
+
+Sched_MCP supports OAuth 2.0 with PKCE for connecting via Claude.ai web integrations.
+
+**OAuth Endpoints:**
+
+| Endpoint | URL |
+|----------|-----|
+| Discovery | `https://schedmcp-production.up.railway.app/.well-known/oauth-authorization-server` |
+| Registration | `https://schedmcp-production.up.railway.app/oauth/register` |
+| Authorization | `https://schedmcp-production.up.railway.app/oauth/authorize` |
+| Token | `https://schedmcp-production.up.railway.app/oauth/token` |
+
+**How it works:**
+
+1. Claude.ai discovers OAuth endpoints via `/.well-known/oauth-authorization-server`
+2. Claude.ai dynamically registers as a client via `/oauth/register`
+3. You are redirected to a consent page to approve the connection
+4. After approval, Claude.ai receives an auth code and exchanges it for an access token via PKCE
+5. The access token (JWT) is used for all subsequent MCP requests
+
+**Setup on Claude.ai:**
+
+1. Go to [claude.ai](https://claude.ai) -> Settings -> Integrations
+2. Click "Add Integration" -> "Add custom MCP server"
+3. Enter the server URL: `https://schedmcp-production.up.railway.app`
+4. Claude.ai will auto-discover the OAuth flow and redirect you to approve
+5. Click "Approve" on the consent page
+6. Done -- all 8 Sched_MCP tools are now available in your Claude.ai chats
 
 ## MCP Tools
 
@@ -254,6 +285,7 @@ When a task triggers (cron fires or `execute_now` is called):
 | `CLAUDE_MAX_TURNS` | `0` | Max conversation turns (0 = unlimited) |
 | `CLAUDE_TIMEOUT_MS` | `600000` | Execution timeout in ms (default: 10 min) |
 | `CLAUDE_PERMISSION_MODE` | `bypassPermissions` | Permission mode: `default`, `acceptEdits`, `bypassPermissions` |
+| `OAUTH_BASE_URL` | - | Public base URL for OAuth (e.g. `https://schedmcp-production.up.railway.app`) |
 | `TELEGRAM_BOT_TOKEN` | - | Telegram Bot API token |
 | `TELEGRAM_CHAT_ID` | - | Telegram chat ID for notifications |
 | `TZ` | `Europe/Zurich` | Timezone for cron schedules (IANA format) |
@@ -265,6 +297,8 @@ When a task triggers (cron fires or `execute_now` is called):
 src/
   index.ts                  # Entry point, DB migrations, startup
   config.ts                 # Central configuration from ENV
+  auth/
+    oauth.ts                # OAuth 2.0 + PKCE (client registration, auth codes, token exchange)
   claude/
     executor.ts             # Claude Code execution (SDK + CLI modes)
   db/
@@ -283,7 +317,7 @@ src/
     mcp-server.ts           # MCP server: Tools, Resources, Prompts
   transports/
     stdio.ts                # stdio transport
-    http.ts                 # Streamable HTTP transport (/mcp)
+    http.ts                 # Streamable HTTP transport (/mcp) + OAuth endpoints
     sse.ts                  # SSE transport (/sse + /messages)
   utils/
     jwt.ts                  # JWT token generation & verification
@@ -331,6 +365,7 @@ ANTHROPIC_API_KEY=<sk-ant-your-key>
 CLAUDE_MODEL=claude-sonnet-4-6
 CLAUDE_MODE=sdk
 CLAUDE_PERMISSION_MODE=bypassPermissions
+OAUTH_BASE_URL=https://schedmcp-production.up.railway.app
 TELEGRAM_BOT_TOKEN=<your-bot-token>
 TELEGRAM_CHAT_ID=<your-chat-id>
 TZ=Europe/Zurich

@@ -12,20 +12,30 @@ export interface ClaudeResult {
   durationMs: number;
 }
 
+export interface ClaudeExecOptions {
+  projectDir: string;
+  taskPrompt: string;
+  systemPrompt?: string;
+  model?: string | null;
+}
+
 /**
  * Execute a task via Claude Code CLI (`claude --print`).
+ *
+ * Prompt caching: The system context is passed via `--append-system-prompt`
+ * which gets cached by the API across repeated runs (same prefix = cache hit).
+ * The user task prompt is passed as the main argument and varies per execution.
  */
-export async function runClaudeCode(
-  projectDir: string,
-  taskPrompt: string,
-): Promise<ClaudeResult> {
+export async function runClaudeCode(opts: ClaudeExecOptions): Promise<ClaudeResult> {
   const startTime = Date.now();
 
   const claudeBin = config.claude.bin;
   const args = ["--print"];
 
-  if (config.claude.model) {
-    args.push("--model", config.claude.model);
+  // Per-task model overrides global config
+  const model = opts.model || config.claude.model;
+  if (model) {
+    args.push("--model", model);
   }
 
   if (config.claude.maxTurns) {
@@ -36,16 +46,25 @@ export async function runClaudeCode(
     args.push("--permission-mode", config.claude.permissionMode);
   }
 
-  const cmd = `${claudeBin} ${args.join(" ")} ${JSON.stringify(taskPrompt)}`;
+  // System context via --append-system-prompt for prompt caching.
+  // This prefix stays identical across runs of the same task,
+  // so the API can cache it and only process the varying user prompt.
+  if (opts.systemPrompt) {
+    args.push("--append-system-prompt", JSON.stringify(opts.systemPrompt));
+  }
+
+  const cmd = `${claudeBin} ${args.join(" ")} ${JSON.stringify(opts.taskPrompt)}`;
 
   logger.info("Executing Claude Code via CLI", {
-    projectDir,
-    prompt: taskPrompt.slice(0, 200),
+    projectDir: opts.projectDir,
+    model: model || "default",
+    prompt: opts.taskPrompt.slice(0, 200),
+    hasSystemPrompt: !!opts.systemPrompt,
   });
 
   try {
     const { stdout, stderr } = await execAsync(cmd, {
-      cwd: projectDir,
+      cwd: opts.projectDir,
       timeout: config.claude.timeoutMs,
       maxBuffer: 1024 * 1024 * 50,
       env: {
@@ -58,7 +77,7 @@ export async function runClaudeCode(
     });
 
     const durationMs = Date.now() - startTime;
-    logger.info("Claude Code CLI execution completed", { durationMs, exitCode: 0 });
+    logger.info("Claude Code CLI execution completed", { durationMs, exitCode: 0, model: model || "default" });
 
     return { exitCode: 0, output: stdout, error: stderr, durationMs };
   } catch (err: any) {

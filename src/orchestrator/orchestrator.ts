@@ -22,10 +22,11 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
   steps.push(`[START] Executing task "${task.task_name}" (${task.task_id})`);
   steps.push(`[CONFIG] Repo: ${task.github_url}`);
   steps.push(`[CONFIG] Prompt: ${task.task_prompt.slice(0, 300)}${task.task_prompt.length > 300 ? "..." : ""}`);
-  steps.push(`[CONFIG] Claude CLI: ${config.claude.bin}, Model: ${config.claude.model || "default"}`);
+  const taskModel = task.model || config.claude.model || "default";
+  steps.push(`[CONFIG] Claude CLI: ${config.claude.bin}, Model: ${taskModel}`);
   steps.push(`[CONFIG] Telegram: ${task.notify_telegram ? "enabled" : "disabled"}`);
 
-  logger.info("Executing task", { task_id: task.task_id, github_url: task.github_url });
+  logger.info("Executing task", { task_id: task.task_id, github_url: task.github_url, model: taskModel });
 
   try {
     // Step 1: Clone or pull repo
@@ -34,8 +35,16 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
     steps.push(`[STEP 1/4] Repository ready at ${projectDir}`);
 
     // Step 2: Run Claude Code
-    steps.push(`[STEP 2/4] Running Claude Code via CLI...`);
-    const result = await runClaudeCode(projectDir, task.task_prompt);
+    // Split system context (cacheable) from user prompt (varies).
+    // --append-system-prompt content stays identical across runs -> prompt cache hit.
+    const systemContext = buildSystemContext(task.github_url);
+    steps.push(`[STEP 2/4] Running Claude Code via CLI (model: ${taskModel}, prompt caching: enabled)...`);
+    const result = await runClaudeCode({
+      projectDir,
+      taskPrompt: task.task_prompt,
+      systemPrompt: systemContext,
+      model: task.model,
+    });
 
     const status = result.exitCode === 0 ? "success" as const : "failed" as const;
     steps.push(`[STEP 2/4] Claude Code finished with exit code ${result.exitCode} in ${Math.round(result.durationMs / 1000)}s`);
@@ -147,6 +156,30 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       durationMs,
     };
   }
+}
+
+/**
+ * Build the system context that gets passed via --append-system-prompt.
+ * This content is identical across runs of the same repo -> prompt cache hit.
+ */
+function buildSystemContext(githubUrl: string): string {
+  const parts: string[] = [];
+
+  parts.push("SYSTEM CONTEXT (available to you automatically):");
+
+  if (config.git.token) {
+    parts.push("- GITHUB_TOKEN is set. Use it for GitHub REST API (curl -H 'Authorization: token $GITHUB_TOKEN' https://api.github.com/...).");
+  }
+  if (config.telegram.botToken && config.telegram.chatId) {
+    parts.push("- TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set. Use them to send Telegram messages.");
+  }
+
+  const ghMatch = githubUrl.match(/github\.com[/:]([^/]+)/);
+  if (ghMatch) {
+    parts.push(`- GitHub user/org: ${ghMatch[1]}`);
+  }
+
+  return parts.join("\n");
 }
 
 function escapeMarkdown(text: string): string {

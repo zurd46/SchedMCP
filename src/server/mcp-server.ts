@@ -7,37 +7,8 @@ import { executeTask } from "../orchestrator/orchestrator.js";
 import { config } from "../config.js";
 import { logger } from "../utils/logger.js";
 
-/**
- * Enrich a short user prompt with system context so Claude Code knows about
- * available environment variables and capabilities.
- */
-function enrichPrompt(taskPrompt: string, githubUrl: string): string {
-  const parts: string[] = [];
-
-  parts.push("SYSTEM CONTEXT (available to you automatically):");
-  parts.push(`- Working directory: the cloned repo from ${githubUrl}`);
-
-  if (config.git.token) {
-    parts.push("- GITHUB_TOKEN is set as environment variable. Use it to access the GitHub REST API (e.g. curl -H 'Authorization: token $GITHUB_TOKEN' https://api.github.com/...). This token has access to all repos including private ones.");
-  }
-  if (config.telegram.botToken && config.telegram.chatId) {
-    parts.push(`- TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are set as environment variables. To send a Telegram message: curl -s -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" -H "Content-Type: application/json" -d '{"chat_id":"$TELEGRAM_CHAT_ID","text":"your message","parse_mode":"Markdown"}'`);
-  }
-
-
-  // Extract GitHub username from URL if present
-  const ghMatch = githubUrl.match(/github\.com[/:]([^/]+)/);
-  if (ghMatch) {
-    parts.push(`- GitHub user/org from repo URL: ${ghMatch[1]}`);
-    parts.push(`- To list ALL repos (incl. private) of this user: curl -s -H "Authorization: token $GITHUB_TOKEN" "https://api.github.com/user/repos?per_page=100&type=all"`);
-  }
-
-  parts.push("");
-  parts.push("USER TASK:");
-  parts.push(taskPrompt);
-
-  return parts.join("\n");
-}
+// System context is now passed via --append-system-prompt in the orchestrator
+// for prompt caching. The task_prompt stored in DB is the pure user prompt.
 
 export function createMcpServer(): McpServer {
   const server = new McpServer(
@@ -71,7 +42,7 @@ The task executes in this pipeline:
 5. Optionally send a Telegram notification
 
 Claude Code can do anything: fix bugs, create PRs, run scripts, call APIs, send messages.
-The task prompt is automatically enriched with available environment variables and API access hints.
+System context (GITHUB_TOKEN, TELEGRAM, etc.) is automatically injected via prompt caching at execution time.
 
 SHORT PROMPTS ARE FINE. Examples:
 - "check all issues and fix errors"
@@ -84,22 +55,21 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
     {
       name: z.string().describe("Short name for the task (e.g. 'Daily Commit Report', 'Fix Issues EVAAgent')"),
       github_url: z.string().describe("GitHub repository URL (e.g. 'https://github.com/zurd46/EvaAgent'). Used as base repo for Claude Code. Private repos work if GITHUB_TOKEN is set."),
-      task_prompt: z.string().describe("What Claude Code should do. Can be short/natural language -- the system enriches it with available API tokens and context automatically."),
+      task_prompt: z.string().describe("What Claude Code should do. Can be short/natural language. System context (tokens, APIs) is injected automatically via prompt caching."),
       schedule: z.string().describe("When to run: 'daily 09:00', 'every monday 14:00', 'taeglich 20:00', 'cron: 0 9 * * 1', or '2026-04-12T14:00'. All times are Europe/Zurich."),
+      model: z.string().optional().describe("Claude model for this task (e.g. 'claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5-20251001'). Overrides global CLAUDE_MODEL. Default: global setting."),
       notify_telegram: z.boolean().optional().describe("Send Telegram notification after each execution with status + output summary (default: false)"),
     },
-    async ({ name, github_url, task_prompt, schedule, notify_telegram }) => {
+    async ({ name, github_url, task_prompt, schedule, model, notify_telegram }) => {
       const parsed = parseSchedule(schedule);
-
-      // Enrich the prompt with system context
-      const enrichedPrompt = enrichPrompt(task_prompt, github_url);
 
       const task = taskStore.create({
         task_name: name,
         schedule_type: parsed.schedule_type,
         cron_expression: parsed.cron_expression,
         github_url,
-        task_prompt: enrichedPrompt,
+        task_prompt,
+        model,
         notify_telegram: notify_telegram ?? false,
         next_run: parsed.next_run,
       });
@@ -108,28 +78,27 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
         scheduleCron(task);
       }
 
+      const effectiveModel = model || config.claude.model || "default";
       const response = [
         `Task "${name}" created successfully.`,
         ``,
         `Details:`,
         `- Task ID: ${task.task_id}`,
         `- GitHub Repo: ${github_url}`,
+        `- Model: ${effectiveModel}${model ? " (task-specific)" : " (global default)"}`,
         `- Schedule: ${parsed.description} (Europe/Zurich)`,
         `- Cron: ${parsed.cron_expression || "one-time"}`,
         `- Next Run: ${task.next_run || "pending"}`,
         `- Status: ${task.status}`,
         `- Telegram: ${notify_telegram ? "enabled" : "disabled"}`,
+        `- Prompt Caching: enabled (system context via --append-system-prompt)`,
         ``,
         `Available to Claude Code during execution:`,
         `- GITHUB_TOKEN: ${config.git.token ? "set" : "NOT SET"}`,
         `- TELEGRAM_BOT_TOKEN: ${config.telegram.botToken ? "set" : "NOT SET"}`,
         `- TELEGRAM_CHAT_ID: ${config.telegram.chatId ? "set" : "NOT SET"}`,
-        `- Claude CLI: ${config.claude.bin}`,
-        `- Claude Model: ${config.claude.model || "default"}`,
         ``,
-        `Original user prompt: ${task_prompt}`,
-        `Enriched prompt (what Claude Code receives):`,
-        enrichedPrompt.slice(0, 500) + (enrichedPrompt.length > 500 ? "..." : ""),
+        `Task prompt: ${task_prompt}`,
       ];
 
       return {
@@ -158,6 +127,7 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
         lines.push(`--- ${t.task_name} ---`);
         lines.push(`  ID: ${t.task_id}`);
         lines.push(`  Repo: ${t.github_url}`);
+        lines.push(`  Model: ${t.model || config.claude.model || "default"}`);
         lines.push(`  Prompt: ${t.task_prompt.slice(0, 100)}...`);
         lines.push(`  Schedule: ${t.schedule_type} ${t.cron_expression || ""}`);
         lines.push(`  Status: ${t.status}`);
@@ -191,6 +161,7 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
         `Task: ${task.task_name}`,
         `ID: ${task.task_id}`,
         `Status: ${task.status}`,
+        `Model: ${task.model || config.claude.model || "default"}${task.model ? " (task-specific)" : " (global)"}`,
         ``,
         `GitHub Repo: ${task.github_url}`,
         `Schedule: ${task.schedule_type} ${task.cron_expression || ""}`,
@@ -198,6 +169,7 @@ Use "daily 20:00" for 20:00 Zurich time -- no UTC conversion needed.`,
         `Last Run: ${task.last_run || "never"}`,
         `Run Count: ${task.run_count}`,
         `Telegram: ${task.notify_telegram ? "enabled" : "disabled"}`,
+        `Prompt Caching: enabled`,
         `Created: ${task.created_at}`,
         `Updated: ${task.updated_at}`,
         ``,

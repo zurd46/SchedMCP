@@ -9,6 +9,7 @@ export interface Task {
   cron_expression: string | null;
   github_url: string;
   task_prompt: string;
+  model: string | null;
   notify_telegram: boolean;
   created_at: string;
   updated_at: string;
@@ -37,6 +38,7 @@ export interface CreateTaskInput {
   cron_expression?: string;
   github_url: string;
   task_prompt: string;
+  model?: string;
   notify_telegram?: boolean;
   next_run?: string;
 }
@@ -54,8 +56,8 @@ let _stmts: ReturnType<typeof initStmts> | null = null;
 function initStmts() {
   return {
     insert: db.prepare(`
-      INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, github_url, task_prompt, notify_telegram, next_run)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO tasks (task_id, task_name, schedule_type, cron_expression, github_url, task_prompt, model, notify_telegram, next_run)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     getById: db.prepare("SELECT * FROM tasks WHERE task_id = ?"),
     listAll: db.prepare("SELECT * FROM tasks ORDER BY created_at DESC"),
@@ -87,6 +89,7 @@ export const taskStore = {
       input.cron_expression || null,
       input.github_url,
       input.task_prompt,
+      input.model || null,
       input.notify_telegram ? 1 : 0,
       input.next_run || null
     );

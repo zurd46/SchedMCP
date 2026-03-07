@@ -60,6 +60,7 @@ async function main() {
       cron_expression TEXT,
       github_url      TEXT NOT NULL,
       task_prompt     TEXT NOT NULL,
+      model           TEXT,
       notify_telegram INTEGER DEFAULT 0,
       created_at      TEXT DEFAULT (datetime('now')),
       updated_at      TEXT DEFAULT (datetime('now')),
@@ -93,6 +94,12 @@ async function main() {
   if (!cols.some((c) => c.name === "notify_telegram")) {
     db.exec("ALTER TABLE tasks ADD COLUMN notify_telegram INTEGER DEFAULT 0;");
     logger.info("Added notify_telegram column");
+  }
+
+  // Add model column if missing (v2.1 -> v2.2 migration)
+  if (!cols.some((c) => c.name === "model")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN model TEXT;");
+    logger.info("Added model column");
   }
 
   logger.info("Database ready");

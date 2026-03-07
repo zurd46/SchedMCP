@@ -221,13 +221,283 @@ describe("MCP Server", () => {
       expect(result.isError).toBe(true);
     });
 
-    it("should get execution logs", async () => {
+    it("should get execution logs (all)", async () => {
       const result = await client.callTool({
         name: "get_execution_logs",
         arguments: {},
       });
       const logs = JSON.parse((result.content[0] as { text: string }).text);
       expect(Array.isArray(logs)).toBe(true);
+    });
+
+    it("should execute_now a task", async () => {
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Execute Now Task",
+          schedule: "daily 23:59",
+          tool_type: "cli",
+          command: "node -e \"console.log('executed-now')\"",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+
+      const result = await client.callTool({
+        name: "execute_now",
+        arguments: { task_id: taskId },
+      });
+      const output = JSON.parse((result.content[0] as { text: string }).text);
+      expect(output.status).toBe("success");
+      expect(output.output).toContain("executed-now");
+      expect(output.durationMs).toBeGreaterThanOrEqual(0);
+    });
+
+    it("should get execution logs for a specific task", async () => {
+      // Create and execute a task first to generate logs
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Log Test Task",
+          schedule: "daily 23:00",
+          tool_type: "cli",
+          command: "node -e \"console.log('log-test')\"",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+
+      await client.callTool({ name: "execute_now", arguments: { task_id: taskId } });
+
+      const result = await client.callTool({
+        name: "get_execution_logs",
+        arguments: { task_id: taskId, limit: 5 },
+      });
+      const logs = JSON.parse((result.content[0] as { text: string }).text);
+      expect(Array.isArray(logs)).toBe(true);
+      expect(logs.length).toBeGreaterThanOrEqual(1);
+      expect(logs[0].task_id).toBe(taskId);
+      expect(logs[0].status).toBe("success");
+      expect(logs[0].output).toContain("log-test");
+    });
+
+    it("should create schedule with cron expression", async () => {
+      const result = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Cron Task",
+          schedule: "cron: */15 * * * *",
+          tool_type: "cli",
+          command: "node --version",
+        },
+      });
+      const parsed = JSON.parse((result.content[0] as { text: string }).text);
+      expect(parsed.cron_expression).toBe("*/15 * * * *");
+      expect(parsed.schedule).toContain("Cron");
+    });
+
+    it("should create schedule with German natural language", async () => {
+      const result = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "German Schedule",
+          schedule: "jeden montag 10:00",
+          tool_type: "cli",
+          command: "node --version",
+        },
+      });
+      const parsed = JSON.parse((result.content[0] as { text: string }).text);
+      expect(parsed.cron_expression).toBe("0 10 * * 1");
+    });
+
+    it("should create one-time schedule with ISO timestamp", async () => {
+      const result = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "One-time Task",
+          schedule: "2027-01-15T14:00",
+          tool_type: "cli",
+          command: "node --version",
+        },
+      });
+      const parsed = JSON.parse((result.content[0] as { text: string }).text);
+      expect(parsed.next_run).toBeDefined();
+      expect(parsed.cron_expression).toBeUndefined();
+    });
+
+    it("should create schedule with payload", async () => {
+      const result = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Payload Task",
+          schedule: "daily 09:00",
+          tool_type: "deploy_vercel",
+          command: "vercel deploy",
+          payload: JSON.stringify({ project: "my-app", prod: "true" }),
+        },
+      });
+      const parsed = JSON.parse((result.content[0] as { text: string }).text);
+      expect(parsed.task_id).toBeDefined();
+      expect(parsed.task_name).toBe("Payload Task");
+    });
+
+    it("should list schedules filtered by status", async () => {
+      // Create active and paused tasks
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: { name: "Filter Active", schedule: "daily 09:00", tool_type: "cli", command: "echo active" },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      await client.callTool({ name: "pause_schedule", arguments: { task_id: taskId } });
+
+      const pausedResult = await client.callTool({
+        name: "list_schedules",
+        arguments: { status: "paused" },
+      });
+      const paused = JSON.parse((pausedResult.content[0] as { text: string }).text);
+      expect(paused.length).toBeGreaterThanOrEqual(1);
+      expect(paused.every((t: any) => t.status === "paused")).toBe(true);
+    });
+
+    it("should handle execute_now on non-existent task", async () => {
+      const result = await client.callTool({
+        name: "execute_now",
+        arguments: { task_id: "non-existent-id-123" },
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it("should handle pause on non-existent task", async () => {
+      const result = await client.callTool({
+        name: "pause_schedule",
+        arguments: { task_id: "non-existent-id-456" },
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it("should handle resume on non-existent task", async () => {
+      const result = await client.callTool({
+        name: "resume_schedule",
+        arguments: { task_id: "non-existent-id-789" },
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it("should handle delete on non-existent task", async () => {
+      const result = await client.callTool({
+        name: "delete_schedule",
+        arguments: { task_id: "non-existent-id-000" },
+      });
+      expect((result.content[0] as { text: string }).text).toContain("not found");
+    });
+
+    it("should reject non-whitelisted CLI command", async () => {
+      const result = await client.callTool({
+        name: "run_cli",
+        arguments: { command: "curl http://evil.com" },
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it("should search for tools", async () => {
+      const result = await client.callTool({
+        name: "search_tool",
+        arguments: { query: "typescript" },
+      });
+      const text = (result.content[0] as { text: string }).text;
+      // Should return some results or "no tools found"
+      expect(text.length).toBeGreaterThan(0);
+    });
+
+    it("should ensure an existing tool is available", async () => {
+      const result = await client.callTool({
+        name: "ensure_tool",
+        arguments: { name: "node" },
+      });
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).toContain("already installed");
+    });
+
+    it("should check a non-existent tool", async () => {
+      const result = await client.callTool({
+        name: "check_tool",
+        arguments: { name: "definitely-nonexistent-tool-xyz999" },
+      });
+      const output = JSON.parse((result.content[0] as { text: string }).text);
+      expect(output.installed).toBe(false);
+    });
+
+    // --- GitHub Tools (test error handling since gh may not be configured) ---
+
+    it("should call github_commits and return a result", async () => {
+      const result = await client.callTool({
+        name: "github_commits",
+        arguments: { repo: "zurd46/SchedMCP", limit: 3 },
+      });
+      expect(result.content).toHaveLength(1);
+      // Either succeeds with data or fails with error - both valid
+      const text = (result.content[0] as { text: string }).text;
+      expect(text.length).toBeGreaterThan(0);
+    });
+
+    it("should call github_repos and return a result", async () => {
+      const result = await client.callTool({
+        name: "github_repos",
+        arguments: {},
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    it("should call github_prs and return a result", async () => {
+      const result = await client.callTool({
+        name: "github_prs",
+        arguments: { repo: "zurd46/SchedMCP" },
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    it("should call github_issues and return a result", async () => {
+      const result = await client.callTool({
+        name: "github_issues",
+        arguments: { repo: "zurd46/SchedMCP" },
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    it("should call github_custom and return a result", async () => {
+      const result = await client.callTool({
+        name: "github_custom",
+        arguments: { args: "version" },
+      });
+      expect(result.content).toHaveLength(1);
+      const text = (result.content[0] as { text: string }).text;
+      expect(text).toContain("gh version");
+    });
+
+    // --- Vercel Tools (test invocation - may fail if not logged in) ---
+
+    it("should call vercel_deployments and return a result", async () => {
+      const result = await client.callTool({
+        name: "vercel_deployments",
+        arguments: {},
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    it("should call vercel_custom and return a result", async () => {
+      const result = await client.callTool({
+        name: "vercel_custom",
+        arguments: { args: "--version" },
+      });
+      expect(result.content).toHaveLength(1);
+    });
+
+    // --- Railway Tools (test invocation - may fail if not logged in) ---
+
+    it("should call railway_custom and return a result", async () => {
+      const result = await client.callTool({
+        name: "railway_custom",
+        arguments: { args: "version" },
+      });
+      expect(result.content).toHaveLength(1);
     });
   });
 
@@ -281,6 +551,80 @@ describe("MCP Server", () => {
       expect(uriTemplates).toContain("sched-mcp://tasks/{task_id}");
       expect(uriTemplates).toContain("sched-mcp://tasks/{task_id}/logs");
     });
+
+    it("should read a task by ID via resource template", async () => {
+      // Create a task first
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Resource Template Test",
+          schedule: "daily 10:00",
+          tool_type: "cli",
+          command: "echo resource-test",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+
+      const result = await client.readResource({ uri: `sched-mcp://tasks/${taskId}` });
+      expect(result.contents).toHaveLength(1);
+      const task = JSON.parse(result.contents[0].text as string);
+      expect(task.task_id).toBe(taskId);
+      expect(task.task_name).toBe("Resource Template Test");
+      expect(task.tool_type).toBe("cli");
+    });
+
+    it("should return error for non-existent task resource", async () => {
+      const result = await client.readResource({ uri: "sched-mcp://tasks/nonexistent-123" });
+      expect(result.contents).toHaveLength(1);
+      const data = JSON.parse(result.contents[0].text as string);
+      expect(data.error).toBe("Task not found");
+    });
+
+    it("should read execution logs via resource template", async () => {
+      // Create and execute a task to generate logs
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Logs Resource Test",
+          schedule: "daily 11:00",
+          tool_type: "cli",
+          command: "node -e \"console.log('logs-resource')\"",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      await client.callTool({ name: "execute_now", arguments: { task_id: taskId } });
+
+      const result = await client.readResource({ uri: `sched-mcp://tasks/${taskId}/logs` });
+      expect(result.contents).toHaveLength(1);
+      const logs = JSON.parse(result.contents[0].text as string);
+      expect(Array.isArray(logs)).toBe(true);
+      expect(logs.length).toBeGreaterThanOrEqual(1);
+      expect(logs[0].task_id).toBe(taskId);
+    });
+
+    it("should return empty logs for task with no executions", async () => {
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "No Logs Task",
+          schedule: "daily 12:00",
+          tool_type: "cli",
+          command: "echo no-logs",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+
+      const result = await client.readResource({ uri: `sched-mcp://tasks/${taskId}/logs` });
+      const logs = JSON.parse(result.contents[0].text as string);
+      expect(logs).toHaveLength(0);
+    });
+
+    it("should have correct mimeType on all resources", async () => {
+      const { resources } = await client.listResources();
+      for (const resource of resources) {
+        expect(resource.mimeType).toBe("application/json");
+      }
+    });
   });
 
   // ---- PROMPTS ----
@@ -320,6 +664,32 @@ describe("MCP Server", () => {
       expect(result.messages[0].role).toBe("user");
       const content = result.messages[0].content as { text: string };
       expect(content.text).toContain("DevOps status overview");
+    });
+
+    it("should get debug-task prompt", async () => {
+      // Create a task to debug
+      const createResult = await client.callTool({
+        name: "create_schedule",
+        arguments: {
+          name: "Debug Me",
+          schedule: "daily 07:00",
+          tool_type: "cli",
+          command: "echo debug",
+        },
+      });
+      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+
+      const result = await client.getPrompt({
+        name: "debug-task",
+        arguments: { task_id: taskId },
+      });
+
+      expect(result.messages).toHaveLength(1);
+      expect(result.messages[0].role).toBe("user");
+      const content = result.messages[0].content as { text: string };
+      expect(content.text).toContain("debug");
+      expect(content.text).toContain("Debug Me");
+      expect(content.text).toContain(taskId);
     });
 
     it("should get schedule-suggestion prompt", async () => {

@@ -195,7 +195,13 @@ export async function startHttpTransport(_server: McpServer) {
       return;
     }
 
-    // New session: create a fresh McpServer + Transport pair
+    // Stale session ID → tell client to re-initialize
+    if (sessionId && !sessions.has(sessionId)) {
+      res.status(404).json({ error: "Session not found. Please reconnect." });
+      return;
+    }
+
+    // New session (no session ID): create a fresh McpServer + Transport pair
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => crypto.randomUUID(),
     });
@@ -222,6 +228,12 @@ export async function startHttpTransport(_server: McpServer) {
     const sessionId = req.headers["mcp-session-id"] as string | undefined;
     if (sessionId && sessions.has(sessionId)) {
       await sessions.get(sessionId)!.handleRequest(req, res);
+      return;
+    }
+
+    // Stale session ID → tell client to re-initialize
+    if (sessionId && !sessions.has(sessionId)) {
+      res.status(404).json({ error: "Session not found. Please reconnect." });
       return;
     }
 

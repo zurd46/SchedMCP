@@ -1,112 +1,73 @@
 # Sched_MCP
 
-MCP Scheduler Server - Time-Triggered Automation, CLI Execution and DevOps Integrations.
+**Time-Triggered Claude Code Executor for GitHub Repositories**
 
-**Author:** Daniel Zurmühle
+**Author:** Daniel Zurmuhle
 
 ---
 
 ## Overview
 
-Sched_MCP is a [Model Context Protocol](https://modelcontextprotocol.io/) server that enables AI agents to schedule, manage, and execute automated tasks. It translates natural language scheduling instructions into timed executions and orchestrates CLI tools, DevOps pipelines, and infrastructure automation.
+Sched_MCP is a [Model Context Protocol](https://modelcontextprotocol.io/) server that schedules and executes [Claude Code](https://docs.anthropic.com/en/docs/claude-code) tasks against GitHub repositories on a timer. It clones repos (including private ones), runs Claude Code headlessly via the Agent SDK, and sends results via Telegram.
 
 ```
-Input: "Every Monday at 09:00 show all GitHub commits"
+Input:  "Every day at 09:00, check all issues on zurd46/EVAAgent,
+         fix errors with Claude Code, and create PRs automatically."
 
-  -> cron: 0 9 * * 1
-  -> tool: github_cli
-  -> command: gh api repos/owner/repo/commits
+  -> cron: 0 9 * * * (Europe/Zurich)
+  -> git clone zurd46/EVAAgent
+  -> Claude Code: analyze issues, fix code, create PRs
+  -> Telegram: send status notification
 ```
+
+Runs autonomously on Railway -- no open project, no chat, no manual intervention.
 
 ## Architecture
 
 ```
-+----------------------+
-|   LLM / Agent Layer  |
-+----------+-----------+
-           |
-     MCP Protocol (stdio / HTTP / SSE)
-           |
-+----------+-----------+
-|      Sched_MCP       |
-|----------------------|
-| MCP Interface Layer  |
-| Scheduler Engine     |
-| Tool Orchestrator    |
-| CLI Execution Layer  |
-| DevOps Tool Adapters |
-| Task Storage (SQLite)|
-+----------+-----------+
-           |
-    +------+------+
-    |             |
-+---+---+   +----+----+
-| APIs  |   | CLI     |
-|       |   | gh      |
-| HTTP  |   | vercel  |
-|       |   | railway |
-+-------+   +---------+
++------------------------+
+|   MCP Client           |
+|  (Claude Code / CLI)   |
++-----------+------------+
+            |
+      MCP Protocol (stdio / HTTP / SSE)
+            |
++-----------+------------+
+|       Sched_MCP        |
+|------------------------|
+| MCP Server (Tools,     |
+|   Resources, Prompts)  |
+| Scheduler Engine       |
+|   (Croner + BullMQ)    |
+| Orchestrator           |
+| Claude Code Executor   |
+|   (SDK + CLI mode)     |
+| Git Repo Manager       |
+| Telegram Notifications |
+| Task Storage (SQLite)  |
++-----------+------------+
+            |
+    +-------+-------+
+    |               |
++---+----+    +-----+-----+
+| GitHub |    | Telegram   |
+| Repos  |    | Bot API    |
++--------+    +-----------+
 ```
 
 ## Features
 
-### MCP Protocol Support (All Standard Functions)
-
-| Protocol  | Count | Description |
-|-----------|-------|-------------|
-| Tools     | 27    | Scheduling, CLI execution, GitHub, Vercel, Railway, Tool management |
-| Resources | 5     | Server info, tasks list, task details, execution logs (incl. templates) |
-| Prompts   | 4     | Schedule helper, debug task, DevOps status, schedule suggestions |
-| Logging   | Yes   | Structured JSON logging with configurable levels |
-
-### Transport Layers
-
-| Transport       | Endpoint    | Auth |
-|-----------------|-------------|------|
-| stdio           | stdin/stdout | None |
-| Streamable HTTP | `/mcp`      | JWT Bearer Token |
-| SSE             | `/sse` + `/messages` | JWT Bearer Token |
-
-### Scheduler Engine
-
-- **BullMQ + Redis** for distributed job queuing
-- **Croner** fallback when Redis is unavailable
-- **Natural Language Parser** (English + German)
-- **Cron expressions**, ISO timestamps, interval patterns
-
-### Natural Language Examples
-
-```
-every monday 09:00          -> 0 9 * * 1
-daily 07:30                 -> 30 7 * * *
-every 5 minutes             -> */5 * * * *
-täglich 08:00               -> 0 8 * * *
-jeden freitag 18:00         -> 0 18 * * 5
-monthly 06:00               -> 0 6 1 * *
-cron: 0 */2 * * *           -> 0 */2 * * *
-2026-04-12T14:00            -> one-time execution
-```
-
-### DevOps Integrations
-
-- **GitHub CLI** - commits, PRs, issues, workflows, repos
-- **Vercel CLI** - deploy, list deployments, manage environments
-- **Railway CLI** - deploy, logs, restart, variables
-
-### CLI Tool Management
-
-- **check_tool** - Check if a CLI tool is installed
-- **search_tool** - Search npm, brew, pip for tools
-- **install_tool** - Install tools via package managers
-- **ensure_tool** - Auto-detect and auto-install missing tools
-
-### Security
-
-- JWT authentication (HTTP/SSE transports)
-- CLI command whitelist
-- Dangerous pattern blocking (fork bombs, rm -rf /, etc.)
-- Configurable execution timeouts
-- Audit logging for all executions
+- **Scheduled Claude Code execution** -- cron or one-time tasks against any GitHub repo
+- **Private repo support** -- token-based authentication via `GITHUB_TOKEN`
+- **Dual execution mode** -- SDK (remote/server) or CLI (`claude --print` for local)
+- **Natural language scheduling** -- English and German ("daily 09:00", "jeden montag 14:00")
+- **Timezone-aware** -- all cron jobs run in `Europe/Zurich` (configurable via `TZ`)
+- **Telegram notifications** -- success/failure alerts per task
+- **MCP-native** -- 8 Tools, 5 Resources, 2 Prompts, structured logging
+- **Three transports** -- stdio, Streamable HTTP (`/mcp`), SSE
+- **JWT authentication** -- secured HTTP/SSE endpoints
+- **Persistent storage** -- SQLite with automatic schema migrations
+- **Railway-ready** -- Docker deployment with volume persistence
 
 ## Quick Start
 
@@ -120,16 +81,16 @@ npm install
 
 ```bash
 cp .env.example .env
-# Edit .env with your settings
+# Edit .env with your API keys
 ```
 
 ### 3. Run
 
 ```bash
-# stdio transport (default - for MCP clients like Claude Desktop)
+# stdio transport (default -- for MCP clients like Claude Desktop)
 npm run dev
 
-# Streamable HTTP transport
+# Streamable HTTP transport (for remote access)
 npm run dev -- --transport http
 
 # SSE transport
@@ -142,147 +103,260 @@ npm run dev -- --transport sse
 npx tsx src/index.ts --generate-token --sub=admin --role=admin
 ```
 
-## MCP Tools Reference
+## Connect Claude Code to Sched_MCP
 
-### Scheduling
+### Remote (Railway / HTTP)
 
-| Tool | Description |
-|------|-------------|
-| `create_schedule` | Create a scheduled task from natural language or cron |
-| `list_schedules` | List all scheduled tasks (optional status filter) |
-| `get_schedule` | Get task details by ID |
-| `delete_schedule` | Delete a scheduled task |
-| `pause_schedule` | Pause an active task |
-| `resume_schedule` | Resume a paused task |
-| `execute_now` | Immediately execute a task |
-
-### CLI
-
-| Tool | Description |
-|------|-------------|
-| `run_cli` | Execute a whitelisted CLI command |
-
-### GitHub
-
-| Tool | Description |
-|------|-------------|
-| `github_commits` | Fetch recent commits |
-| `github_repos` | List repositories |
-| `github_prs` | List pull requests |
-| `github_issues` | List issues |
-| `github_create_issue` | Create a new issue |
-| `github_workflow_trigger` | Trigger a GitHub Actions workflow |
-| `github_custom` | Run any gh command |
-
-### Vercel
-
-| Tool | Description |
-|------|-------------|
-| `deploy_vercel` | Deploy to Vercel |
-| `vercel_deployments` | List deployments |
-| `vercel_custom` | Run any vercel command |
-
-### Railway
-
-| Tool | Description |
-|------|-------------|
-| `deploy_railway` | Deploy to Railway |
-| `railway_logs` | View service logs |
-| `railway_restart` | Restart a service |
-| `railway_custom` | Run any railway command |
-
-### Tool Management
-
-| Tool | Description |
-|------|-------------|
-| `check_tool` | Check if a CLI tool is installed |
-| `search_tool` | Search package managers for tools |
-| `install_tool` | Install a tool (npm/brew/pip) |
-| `ensure_tool` | Auto-install if missing |
-
-### Logs
-
-| Tool | Description |
-|------|-------------|
-| `get_execution_logs` | Get execution history |
-
-## MCP Resources
-
-| URI | Description |
-|-----|-------------|
-| `sched-mcp://info` | Server status and info |
-| `sched-mcp://tasks` | All scheduled tasks |
-| `sched-mcp://tasks/{task_id}` | Task details (template) |
-| `sched-mcp://tasks/{task_id}/logs` | Task execution logs (template) |
-| `sched-mcp://logs/recent` | Recent execution logs |
-
-## MCP Prompts
-
-| Prompt | Description |
-|--------|-------------|
-| `create-schedule-helper` | Interactive helper to create a scheduled task |
-| `debug-task` | Analyze and debug a failing task |
-| `devops-status` | Overview of all automation health |
-| `schedule-suggestion` | Suggest optimal schedules by task type |
-
-## Configuration
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | `3100` | HTTP/SSE server port |
-| `HOST` | `0.0.0.0` | Server host |
-| `TRANSPORT` | `stdio` | Transport: `stdio`, `http`, `sse` |
-| `JWT_SECRET` | - | Secret key for JWT tokens |
-| `JWT_ISSUER` | `sched-mcp` | JWT issuer claim |
-| `DATABASE_PATH` | `./data/sched_mcp.db` | SQLite database path |
-| `REDIS_URL` | `redis://localhost:6379` | Redis URL (optional) |
-| `CLI_COMMAND_WHITELIST` | `gh,vercel,railway,...` | Allowed CLI commands |
-| `CLI_TIMEOUT_MS` | `30000` | Command timeout |
-| `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
-
-## Claude Desktop Integration
-
-Add to your `claude_desktop_config.json`:
+Add to `~/.claude/claude_desktop_config.json`:
 
 ```json
 {
   "mcpServers": {
-    "sched-mcp": {
-      "command": "node",
-      "args": ["/path/to/SchedMCP/dist/index.js"],
-      "env": {
-        "DATABASE_PATH": "/path/to/SchedMCP/data/sched_mcp.db"
+    "schedulre": {
+      "type": "streamable-http",
+      "url": "https://schedmcp-production.up.railway.app/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_JWT_TOKEN>"
       }
     }
   }
 }
 ```
 
-For production, build first:
+Or via Claude Code CLI:
 
 ```bash
-npm run build
+claude mcp add schedulre \
+  --transport http \
+  https://schedmcp-production.up.railway.app/mcp \
+  --header "Authorization: Bearer <YOUR_JWT_TOKEN>"
+```
+
+### Local (stdio)
+
+```json
+{
+  "mcpServers": {
+    "schedulre": {
+      "command": "node",
+      "args": ["/path/to/SchedMCP/dist/index.js"],
+      "env": {
+        "DATABASE_PATH": "/path/to/SchedMCP/data/sched_mcp.db",
+        "GITHUB_TOKEN": "ghp_your_token",
+        "ANTHROPIC_API_KEY": "sk-ant-your-key"
+      }
+    }
+  }
+}
+```
+
+Build first: `npm run build`
+
+## MCP Tools
+
+| Tool | Description |
+|------|-------------|
+| `create_task` | Schedule a Claude Code task for a GitHub repo (cron or one-time) |
+| `list_tasks` | List all scheduled tasks (optional status filter) |
+| `get_task` | Get task details by ID |
+| `delete_task` | Delete a scheduled task |
+| `pause_task` | Pause an active task |
+| `resume_task` | Resume a paused task |
+| `execute_now` | Immediately execute a task (clone repo + run Claude Code) |
+| `get_logs` | Get execution logs for a task or recent logs |
+
+### create_task Parameters
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `name` | string | yes | Name for the task |
+| `github_url` | string | yes | GitHub repo URL (e.g. `https://github.com/owner/repo`) |
+| `task_prompt` | string | yes | Prompt for Claude Code (e.g. "Fix failing tests in src/utils") |
+| `schedule` | string | yes | Natural language, cron, or ISO timestamp (see below) |
+| `notify_telegram` | boolean | no | Send Telegram notification after execution (default: false) |
+
+## MCP Resources
+
+| URI | Description |
+|-----|-------------|
+| `sched-mcp://info` | Server status and configuration |
+| `sched-mcp://tasks` | All scheduled tasks |
+| `sched-mcp://tasks/{task_id}` | Task details by ID |
+| `sched-mcp://tasks/{task_id}/logs` | Execution logs for a task |
+| `sched-mcp://logs/recent` | Recent execution logs across all tasks |
+
+## MCP Prompts
+
+| Prompt | Description |
+|--------|-------------|
+| `schedule-claude-task` | Interactive helper to schedule a Claude Code task |
+| `debug-task` | Analyze and debug a failing task |
+
+## Schedule Formats
+
+### Natural Language (English + German)
+
+```
+daily 09:00                 -> 0 9 * * *
+every monday 14:00          -> 0 14 * * 1
+every 5 minutes             -> */5 * * * *
+every 2 hours               -> 0 */2 * * *
+weekly 10:00                -> 0 10 * * 1
+weekdays 08:30              -> 30 8 * * 1-5
+monthly 06:00               -> 0 6 1 * *
+hourly                      -> 0 * * * *
+taeglich 08:00              -> 0 8 * * *
+jeden montag 09:00          -> 0 9 * * 1
+jeden freitag 18:00         -> 0 18 * * 5
+```
+
+### Cron Expression
+
+```
+cron: 0 9 * * 1-5           -> Weekdays at 09:00
+cron: */30 * * * *          -> Every 30 minutes
+cron: 0 0 1 * *             -> Monthly at midnight
+```
+
+### ISO Timestamp (one-time)
+
+```
+2026-04-12T14:00            -> One-time execution
+```
+
+## Execution Pipeline
+
+When a task triggers (cron fires or `execute_now` is called):
+
+1. **Git Clone/Pull** -- clone the repo (or pull latest if already cloned), with token auth for private repos
+2. **Claude Code** -- run the task prompt against the repo via Agent SDK (or CLI fallback)
+3. **Log Result** -- store execution log (status, output, duration, errors) in SQLite
+4. **Update Task** -- update `last_run`, `run_count`, `next_run`, `last_result`
+5. **Telegram** -- send notification if `notify_telegram` is enabled (on both success and failure)
+
+## Configuration
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `PORT` | `3100` | HTTP/SSE server port |
+| `HOST` | `0.0.0.0` | Server bind address |
+| `TRANSPORT` | `stdio` | Transport: `stdio`, `http`, `sse` |
+| `JWT_SECRET` | - | Secret key for JWT tokens (required for HTTP/SSE) |
+| `JWT_ISSUER` | `sched-mcp` | JWT issuer claim |
+| `DATABASE_PATH` | `./data/sched_mcp.db` | SQLite database path |
+| `REDIS_URL` | - | Redis URL for BullMQ (optional, cron-only without it) |
+| `GIT_REPOS_DIR` | `./data/repos` | Directory for cloned repositories |
+| `GITHUB_TOKEN` | - | GitHub Personal Access Token (for private repos, needs `repo` scope) |
+| `CLAUDE_MODE` | `sdk` | Execution mode: `sdk` (Agent SDK) or `cli` (shell) |
+| `CLAUDE_BIN` | `claude` | Path to Claude CLI binary (cli mode only) |
+| `ANTHROPIC_API_KEY` | - | Anthropic API key for Claude Code |
+| `CLAUDE_MODEL` | - | Claude model to use (e.g. `claude-sonnet-4-6`) |
+| `CLAUDE_MAX_TURNS` | `0` | Max conversation turns (0 = unlimited) |
+| `CLAUDE_TIMEOUT_MS` | `600000` | Execution timeout in ms (default: 10 min) |
+| `CLAUDE_PERMISSION_MODE` | `bypassPermissions` | Permission mode: `default`, `acceptEdits`, `bypassPermissions` |
+| `TELEGRAM_BOT_TOKEN` | - | Telegram Bot API token |
+| `TELEGRAM_CHAT_ID` | - | Telegram chat ID for notifications |
+| `TZ` | `Europe/Zurich` | Timezone for cron schedules (IANA format) |
+| `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`, `error` |
+
+## Project Structure
+
+```
+src/
+  index.ts                  # Entry point, DB migrations, startup
+  config.ts                 # Central configuration from ENV
+  claude/
+    executor.ts             # Claude Code execution (SDK + CLI modes)
+  db/
+    pool.ts                 # SQLite connection (WAL mode)
+    task-store.ts           # Task & execution log CRUD
+  git/
+    repo-manager.ts         # Clone/pull repos with token auth
+  notifications/
+    telegram.ts             # Telegram Bot API notifications
+  orchestrator/
+    orchestrator.ts         # Execution pipeline: git -> claude -> log -> notify
+  scheduler/
+    engine.ts               # Croner + BullMQ scheduler engine
+    parser.ts               # Natural language schedule parser (EN + DE)
+  server/
+    mcp-server.ts           # MCP server: Tools, Resources, Prompts
+  transports/
+    stdio.ts                # stdio transport
+    http.ts                 # Streamable HTTP transport (/mcp)
+    sse.ts                  # SSE transport (/sse + /messages)
+  utils/
+    jwt.ts                  # JWT token generation & verification
+    logger.ts               # Structured JSON logger
+```
+
+## Railway Deployment
+
+### Dockerfile
+
+The project includes a production-ready Dockerfile:
+
+```dockerfile
+FROM node:22-slim
+RUN apt-get update && apt-get install -y git && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json ./
+COPY src/ ./src/
+RUN npx tsc
+RUN npm prune --omit=dev
+ENV NODE_ENV=production TRANSPORT=http HOST=0.0.0.0 CLAUDE_MODE=sdk
+EXPOSE 3100
+CMD ["node", "dist/index.js"]
+```
+
+### Railway Setup
+
+1. Connect your GitHub repo to Railway
+2. Set all environment variables (see Configuration above)
+3. Attach a volume mounted at `/app/data` for persistent SQLite storage
+4. Deploy -- the server auto-migrates the database on startup
+
+### Required Railway ENV Variables
+
+```
+PORT=3100
+TRANSPORT=http
+JWT_SECRET=<your-secret>
+DATABASE_PATH=/app/data/sched_mcp.db
+GIT_REPOS_DIR=/app/data/repos
+GITHUB_TOKEN=<ghp_your_token>
+ANTHROPIC_API_KEY=<sk-ant-your-key>
+CLAUDE_MODEL=claude-sonnet-4-6
+CLAUDE_MODE=sdk
+CLAUDE_PERMISSION_MODE=bypassPermissions
+TELEGRAM_BOT_TOKEN=<your-bot-token>
+TELEGRAM_CHAT_ID=<your-chat-id>
+TZ=Europe/Zurich
 ```
 
 ## Testing
 
 ```bash
-npm test           # Run all 73 tests
-npm run test:watch # Watch mode
+npm test            # Run all tests
+npm run test:watch  # Watch mode
 ```
 
 ## Tech Stack
 
 | Component | Technology |
 |-----------|-----------|
-| Runtime | Node.js + TypeScript |
+| Runtime | Node.js 22 + TypeScript |
 | MCP SDK | @modelcontextprotocol/sdk |
-| Scheduler | BullMQ + Redis / Croner |
-| Database | SQLite (better-sqlite3) |
-| HTTP | Express |
+| Claude Code | @anthropic-ai/claude-agent-sdk |
+| Scheduler | Croner (+ BullMQ with Redis) |
+| Database | SQLite (better-sqlite3, WAL mode) |
+| HTTP | Express 5 |
 | Auth | JWT (jsonwebtoken) |
 | Validation | Zod |
 | Testing | Vitest |
+| Deployment | Docker + Railway |
 
 ## License
 

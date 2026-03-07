@@ -34,8 +34,9 @@ export function createMcpServer(): McpServer {
       github_url: z.string().describe("GitHub repository URL (e.g., 'https://github.com/owner/repo'). Private repos supported if GITHUB_TOKEN is set."),
       task_prompt: z.string().describe("The task/prompt to send to Claude Code (e.g., 'Fix the failing tests in src/utils')"),
       schedule: z.string().describe("When to run: natural language ('daily 09:00', 'every monday 14:00', 'täglich 08:30'), cron ('cron: 0 9 * * 1'), or ISO timestamp ('2026-04-12T14:00')"),
+      notify_telegram: z.boolean().optional().describe("Send Telegram notification after execution (default: false)"),
     },
-    async ({ name, github_url, task_prompt, schedule }) => {
+    async ({ name, github_url, task_prompt, schedule, notify_telegram }) => {
       const parsed = parseSchedule(schedule);
       const task = taskStore.create({
         task_name: name,
@@ -43,6 +44,7 @@ export function createMcpServer(): McpServer {
         cron_expression: parsed.cron_expression,
         github_url,
         task_prompt,
+        notify_telegram: notify_telegram ?? false,
         next_run: parsed.next_run,
       });
 

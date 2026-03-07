@@ -15,7 +15,7 @@ db.exec(`
     task_id TEXT PRIMARY KEY, task_name TEXT NOT NULL,
     schedule_type TEXT NOT NULL CHECK (schedule_type IN ('cron', 'once')),
     cron_expression TEXT, github_url TEXT NOT NULL, task_prompt TEXT NOT NULL,
-    created_at TEXT DEFAULT (datetime('now')),
+    notify_telegram INTEGER DEFAULT 0, created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now')), last_run TEXT, next_run TEXT,
     status TEXT DEFAULT 'active' CHECK (status IN ('active', 'paused', 'completed', 'failed')),
     run_count INTEGER DEFAULT 0, last_result TEXT

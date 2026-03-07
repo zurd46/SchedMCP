@@ -48,6 +48,7 @@ async function main() {
       cron_expression TEXT,
       github_url      TEXT NOT NULL,
       task_prompt     TEXT NOT NULL,
+      notify_telegram INTEGER DEFAULT 0,
       created_at      TEXT DEFAULT (datetime('now')),
       updated_at      TEXT DEFAULT (datetime('now')),
       last_run        TEXT,

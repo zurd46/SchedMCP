@@ -35,5 +35,13 @@ export const config = {
     permissionMode: (process.env.CLAUDE_PERMISSION_MODE || "bypassPermissions") as "default" | "acceptEdits" | "bypassPermissions",
   },
 
+  telegram: {
+    botToken: process.env.TELEGRAM_BOT_TOKEN || "",
+    chatId: process.env.TELEGRAM_CHAT_ID || "",
+  },
+
+  // Default timezone for cron schedules (IANA format)
+  timezone: process.env.TZ || "Europe/Zurich",
+
   logLevel: process.env.LOG_LEVEL || "info",
 };

@@ -1,6 +1,7 @@
 import { taskStore, type Task } from "../db/task-store.js";
 import { ensureRepo } from "../git/repo-manager.js";
 import { runClaudeCode } from "../claude/executor.js";
+import { sendTelegram } from "../notifications/telegram.js";
 import { logger } from "../utils/logger.js";
 
 export interface ExecutionResult {
@@ -30,7 +31,7 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       finished_at: new Date().toISOString(),
       duration_ms: result.durationMs,
       status,
-      command: `claude --print "${task.task_prompt.slice(0, 200)}"`,
+      command: `claude "${task.task_prompt.slice(0, 200)}"`,
       output: result.output.slice(0, 50000),
       error: result.error.slice(0, 10000) || null,
     });
@@ -41,6 +42,18 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       last_result: { status, outputPreview: result.output.slice(0, 500) },
       status: task.schedule_type === "once" ? "completed" : task.status,
     });
+
+    // 3. Send Telegram notification
+    if (task.notify_telegram) {
+      const emoji = status === "success" ? "✅" : "❌";
+      await sendTelegram(
+        `${emoji} *Sched\\_MCP Task: ${escapeMarkdown(task.task_name)}*\n` +
+        `Status: ${status}\n` +
+        `Repo: ${escapeMarkdown(task.github_url)}\n` +
+        `Duration: ${Math.round(result.durationMs / 1000)}s\n` +
+        `Output: ${escapeMarkdown(result.output.slice(0, 500))}`
+      );
+    }
 
     return {
       task_id: task.task_id,
@@ -58,7 +71,7 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       finished_at: new Date().toISOString(),
       duration_ms: Date.now() - new Date(startedAt).getTime(),
       status: "failed",
-      command: `claude --print "${task.task_prompt.slice(0, 200)}"`,
+      command: `claude "${task.task_prompt.slice(0, 200)}"`,
       output: null,
       error: errorMsg,
     });
@@ -69,6 +82,15 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       last_result: { status: "failed", error: errorMsg },
     });
 
+    // Notify on failure too
+    if (task.notify_telegram) {
+      await sendTelegram(
+        `❌ *Sched\\_MCP Task FAILED: ${escapeMarkdown(task.task_name)}*\n` +
+        `Repo: ${escapeMarkdown(task.github_url)}\n` +
+        `Error: ${escapeMarkdown(errorMsg.slice(0, 500))}`
+      );
+    }
+
     return {
       task_id: task.task_id,
       status: "failed",
@@ -77,4 +99,8 @@ export async function executeTask(task: Task): Promise<ExecutionResult> {
       durationMs: Date.now() - new Date(startedAt).getTime(),
     };
   }
+}
+
+function escapeMarkdown(text: string): string {
+  return text.replace(/[_*[\]()~`>#+\-=|{}.!]/g, "\\$&");
 }

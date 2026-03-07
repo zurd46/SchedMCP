@@ -40,6 +40,14 @@ async function main() {
 
   // Run migrations
   logger.info("Running database migrations...");
+
+  // Drop old schema if it exists (v1 had tool_type/command/payload columns)
+  const tableInfo = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+  if (tableInfo.length > 0 && tableInfo.some((c) => c.name === "tool_type")) {
+    logger.info("Detected v1 schema, migrating to v2...");
+    db.exec("DROP TABLE IF EXISTS execution_logs; DROP TABLE IF EXISTS tasks;");
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS tasks (
       task_id         TEXT PRIMARY KEY,
@@ -75,6 +83,14 @@ async function main() {
     CREATE INDEX IF NOT EXISTS idx_execution_logs_task_id ON execution_logs(task_id);
     CREATE INDEX IF NOT EXISTS idx_execution_logs_started_at ON execution_logs(started_at);
   `);
+
+  // Add notify_telegram column if missing (v2 -> v2.1 migration)
+  const cols = db.prepare("PRAGMA table_info(tasks)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "notify_telegram")) {
+    db.exec("ALTER TABLE tasks ADD COLUMN notify_telegram INTEGER DEFAULT 0;");
+    logger.info("Added notify_telegram column");
+  }
+
   logger.info("Database ready");
 
   // Create MCP server

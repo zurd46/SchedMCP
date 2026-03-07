@@ -220,11 +220,32 @@ export async function startHttpTransport(_server: McpServer) {
 
   app.get("/mcp", async (req, res) => {
     const sessionId = req.headers["mcp-session-id"] as string | undefined;
-    if (!sessionId || !sessions.has(sessionId)) {
-      res.status(400).json({ error: "Invalid or missing session ID" });
+    if (sessionId && sessions.has(sessionId)) {
+      await sessions.get(sessionId)!.handleRequest(req, res);
       return;
     }
-    await sessions.get(sessionId)!.handleRequest(req, res);
+
+    // No session yet — create a new one for SSE stream
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => crypto.randomUUID(),
+    });
+
+    transport.onclose = () => {
+      const sid = (transport as any).sessionId;
+      if (sid) sessions.delete(sid);
+      logger.info("MCP session closed (GET)", { sessionId: sid });
+    };
+
+    const mcpServer = createMcpServer();
+    await mcpServer.connect(transport);
+
+    await transport.handleRequest(req, res);
+
+    const sid = (transport as any).sessionId;
+    if (sid) {
+      sessions.set(sid, transport);
+      logger.info("MCP session created (GET)", { sessionId: sid });
+    }
   });
 
   app.delete("/mcp", async (req, res) => {

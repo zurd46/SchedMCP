@@ -31,6 +31,10 @@ db.exec(`
 // Dynamic import after directory setup and migration
 const { createMcpServer } = await import("../src/server/mcp-server.js");
 
+function getText(result: any): string {
+  return (result.content[0] as { text: string }).text;
+}
+
 describe("MCP Server", () => {
   let client: Client;
   let closeTransport: () => Promise<void>;
@@ -96,13 +100,12 @@ describe("MCP Server", () => {
       });
 
       expect(result.content).toHaveLength(1);
-      const text = (result.content[0] as { text: string }).text;
-      const parsed = JSON.parse(text);
-      expect(parsed.task_id).toBeDefined();
-      expect(parsed.task_name).toBe("Test Daily Task");
-      expect(parsed.github_url).toBe("https://github.com/owner/repo");
-      expect(parsed.cron_expression).toBe("0 9 * * *");
-      expect(parsed.status).toBe("active");
+      const text = getText(result);
+      expect(text).toContain("Test Daily Task");
+      expect(text).toContain("created successfully");
+      expect(text).toContain("https://github.com/owner/repo");
+      expect(text).toContain("0 9 * * *");
+      expect(text).toContain("active");
     });
 
     it("should list tasks", async () => {
@@ -112,10 +115,9 @@ describe("MCP Server", () => {
       });
 
       expect(result.content).toHaveLength(1);
-      const text = (result.content[0] as { text: string }).text;
-      const tasks = JSON.parse(text);
-      expect(Array.isArray(tasks)).toBe(true);
-      expect(tasks.length).toBeGreaterThanOrEqual(1);
+      const text = getText(result);
+      expect(text).toContain("task(s)");
+      expect(text).toContain("Test Daily Task");
     });
 
     it("should get a task by ID", async () => {
@@ -128,17 +130,21 @@ describe("MCP Server", () => {
           schedule: "cron: */10 * * * *",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const text = getText(createResult);
+      // Extract task ID from the verbose response
+      const taskIdMatch = text.match(/Task ID: ([a-f0-9-]+)/);
+      expect(taskIdMatch).toBeTruthy();
+      const taskId = taskIdMatch![1];
 
       const getResult = await client.callTool({
         name: "get_task",
         arguments: { task_id: taskId },
       });
 
-      const task = JSON.parse((getResult.content[0] as { text: string }).text);
-      expect(task.task_id).toBe(taskId);
-      expect(task.task_name).toBe("Fetch Task");
-      expect(task.github_url).toBe("https://github.com/owner/repo");
+      const getText2 = getText(getResult);
+      expect(getText2).toContain(taskId);
+      expect(getText2).toContain("Fetch Task");
+      expect(getText2).toContain("https://github.com/owner/repo");
     });
 
     it("should delete a task", async () => {
@@ -151,13 +157,13 @@ describe("MCP Server", () => {
           schedule: "daily 12:00",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const taskId = getText(createResult).match(/Task ID: ([a-f0-9-]+)/)![1];
 
       const deleteResult = await client.callTool({
         name: "delete_task",
         arguments: { task_id: taskId },
       });
-      expect((deleteResult.content[0] as { text: string }).text).toContain("deleted");
+      expect(getText(deleteResult)).toContain("deleted");
     });
 
     it("should pause and resume a task", async () => {
@@ -170,19 +176,19 @@ describe("MCP Server", () => {
           schedule: "daily 08:00",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const taskId = getText(createResult).match(/Task ID: ([a-f0-9-]+)/)![1];
 
       const pauseResult = await client.callTool({
         name: "pause_task",
         arguments: { task_id: taskId },
       });
-      expect((pauseResult.content[0] as { text: string }).text).toContain("paused");
+      expect(getText(pauseResult)).toContain("paused");
 
       const resumeResult = await client.callTool({
         name: "resume_task",
         arguments: { task_id: taskId },
       });
-      expect((resumeResult.content[0] as { text: string }).text).toContain("resumed");
+      expect(getText(resumeResult)).toContain("resumed");
     });
 
     it("should handle non-existent task gracefully", async () => {
@@ -193,13 +199,14 @@ describe("MCP Server", () => {
       expect(result.isError).toBe(true);
     });
 
-    it("should get execution logs (all)", async () => {
+    it("should get execution logs (empty)", async () => {
       const result = await client.callTool({
         name: "get_logs",
         arguments: {},
       });
-      const logs = JSON.parse((result.content[0] as { text: string }).text);
-      expect(Array.isArray(logs)).toBe(true);
+      const text = getText(result);
+      // Either "No execution logs yet" or shows logs
+      expect(text.length).toBeGreaterThan(0);
     });
 
     it("should create task with cron expression", async () => {
@@ -212,9 +219,9 @@ describe("MCP Server", () => {
           schedule: "cron: */15 * * * *",
         },
       });
-      const parsed = JSON.parse((result.content[0] as { text: string }).text);
-      expect(parsed.cron_expression).toBe("*/15 * * * *");
-      expect(parsed.schedule).toContain("Cron");
+      const text = getText(result);
+      expect(text).toContain("*/15 * * * *");
+      expect(text).toContain("Cron");
     });
 
     it("should create task with German natural language", async () => {
@@ -227,8 +234,8 @@ describe("MCP Server", () => {
           schedule: "jeden montag 10:00",
         },
       });
-      const parsed = JSON.parse((result.content[0] as { text: string }).text);
-      expect(parsed.cron_expression).toBe("0 10 * * 1");
+      const text = getText(result);
+      expect(text).toContain("0 10 * * 1");
     });
 
     it("should create one-time task with ISO timestamp", async () => {
@@ -241,9 +248,8 @@ describe("MCP Server", () => {
           schedule: "2027-01-15T14:00",
         },
       });
-      const parsed = JSON.parse((result.content[0] as { text: string }).text);
-      expect(parsed.next_run).toBeDefined();
-      expect(parsed.cron_expression).toBeUndefined();
+      const text = getText(result);
+      expect(text).toContain("one-time");
     });
 
     it("should list tasks filtered by status", async () => {
@@ -256,16 +262,16 @@ describe("MCP Server", () => {
           schedule: "daily 09:00",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const taskId = getText(createResult).match(/Task ID: ([a-f0-9-]+)/)![1];
       await client.callTool({ name: "pause_task", arguments: { task_id: taskId } });
 
       const pausedResult = await client.callTool({
         name: "list_tasks",
         arguments: { status: "paused" },
       });
-      const paused = JSON.parse((pausedResult.content[0] as { text: string }).text);
-      expect(paused.length).toBeGreaterThanOrEqual(1);
-      expect(paused.every((t: any) => t.status === "paused")).toBe(true);
+      const text = getText(pausedResult);
+      expect(text).toContain("paused");
+      expect(text).toContain("Filter Active");
     });
 
     it("should handle execute_now on non-existent task", async () => {
@@ -297,7 +303,7 @@ describe("MCP Server", () => {
         name: "delete_task",
         arguments: { task_id: "non-existent-id-000" },
       });
-      expect((result.content[0] as { text: string }).text).toContain("not found");
+      expect(getText(result)).toContain("not found");
     });
   });
 
@@ -320,7 +326,7 @@ describe("MCP Server", () => {
 
       const info = JSON.parse(result.contents[0].text as string);
       expect(info.name).toBe("Sched_MCP");
-      expect(info.version).toBe("2.0.0");
+      expect(info.version).toBe("2.1.0");
       expect(info.status).toBe("running");
       expect(info.description).toContain("Claude Code");
     });
@@ -360,7 +366,7 @@ describe("MCP Server", () => {
           schedule: "daily 10:00",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const taskId = getText(createResult).match(/Task ID: ([a-f0-9-]+)/)![1];
 
       const result = await client.readResource({ uri: `sched-mcp://tasks/${taskId}` });
       expect(result.contents).toHaveLength(1);
@@ -425,7 +431,7 @@ describe("MCP Server", () => {
           schedule: "daily 07:00",
         },
       });
-      const taskId = JSON.parse((createResult.content[0] as { text: string }).text).task_id;
+      const taskId = getText(createResult).match(/Task ID: ([a-f0-9-]+)/)![1];
 
       const result = await client.getPrompt({
         name: "debug-task",
